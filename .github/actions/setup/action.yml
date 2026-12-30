@@ -38,7 +38,7 @@ inputs:
     description: Also build and install the host tools (ns-make-tools), such as nsgenbind.
     required: false
     default: 'false'
-  released-deps:
+  use-release-deps:
     description: >
       Whether to use the latest release of dependencies.
       'true': Use the latest release of each dependency,
@@ -105,14 +105,14 @@ runs:
         TARGET: ${{ github.event.repository.name }}
         REPO_BASE_URI: https://github.com/netsurf-browser
         MAKE_TOOLS: ${{ inputs.make-tools }}
-        RELEASED_DEPS: ${{ inputs.released-deps }}
+        USE_RELEASE_DEPS: ${{ inputs.use-release-deps }}
       run: |
         # env.sh is not -e safe; see the description above.
         source "$TARGET_WORKSPACE/env.sh" || exit 1
-        if [ -z "$RELEASED_DEPS" ] && [[ "$GITHUB_REF" == refs/tags/release/* ]]; then
-            RELEASED_DEPS=true
+        if [ -z "$USE_RELEASE_DEPS" ] && [[ "$GITHUB_REF" == refs/tags/release/* ]]; then
+            USE_RELEASE_DEPS=true
         fi
-        if [ "$RELEASED_DEPS" = true ]; then
+        if [ "$USE_RELEASE_DEPS" = true ]; then
             date=$(date +%s)
             if [[ "$GITHUB_REF" == refs/tags/release/* ]]; then
                 # The checkout may have replaced the annotated tag with a
