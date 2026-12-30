@@ -38,6 +38,16 @@ inputs:
     description: Also build and install the host tools (ns-make-tools), such as nsgenbind.
     required: false
     default: 'false'
+  released-deps:
+    description: >
+      Whether to use the latest release of dependencies.
+      'true': Use the latest release of each dependency,
+      'false': Use matching branch where one exists, else master.
+      '' (unset): Use "true" for building a release tag, and "false" otherwise.
+      When building a release tag, dependency releases made after it are
+      ignored, so an old release is rebuilt with the versions it was made with.
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -95,11 +105,42 @@ runs:
         TARGET: ${{ github.event.repository.name }}
         REPO_BASE_URI: https://github.com/netsurf-browser
         MAKE_TOOLS: ${{ inputs.make-tools }}
+        RELEASED_DEPS: ${{ inputs.released-deps }}
       run: |
         # env.sh is not -e safe; see the description above.
         source "$TARGET_WORKSPACE/env.sh" || exit 1
-        # Use the deps' branch matching ours where one exists, else master.
-        ns-clone -d -s -b "$GITHUB_REF_NAME"
+        if [ -z "$RELEASED_DEPS" ] && [[ "$GITHUB_REF" == refs/tags/release/* ]]; then
+            RELEASED_DEPS=true
+        fi
+        if [ "$RELEASED_DEPS" = true ]; then
+            date=$(date +%s)
+            if [[ "$GITHUB_REF" == refs/tags/release/* ]]; then
+                # The checkout may have replaced the annotated tag with a
+                # lightweight one, which doesn't have the tag's date.
+                git fetch --force --depth=1 origin "$GITHUB_REF:$GITHUB_REF"
+                date=$(git for-each-ref --format='%(creatordate:unix)' "$GITHUB_REF")
+            fi
+            echo "Using releases made by $(date -u -d "@$date")"
+
+            # Not a shallow clone; history is needed to find the tags.
+            ns-clone -d
+            for dep in "$TARGET_WORKSPACE"/*/; do
+                [ -d "$dep/.git" ] || continue
+                tag=$(git -C "$dep" for-each-ref --merged HEAD --sort=creatordate \
+                        --format='%(creatordate:unix) %(refname:short)' \
+                        'refs/tags/release/*' |
+                    awk -v date="$date" '$1 <= date { tag = $2 } END { print tag }')
+                if [ -z "$tag" ]; then
+                    echo "::error::No release of $(basename "$dep") is old enough"
+                    exit 1
+                fi
+                echo "Using $(basename "$dep") $tag"
+                git -C "$dep" checkout --quiet --detach "$tag"
+            done
+        else
+            # Use the deps' branch matching ours where one exists, else master.
+            ns-clone -d -s -b "$GITHUB_REF_NAME"
+        fi
         if [ "$MAKE_TOOLS" = true ]; then
             ns-make-tools install
         fi
