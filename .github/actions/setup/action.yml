@@ -41,11 +41,9 @@ inputs:
   use-release-deps:
     description: >
       Whether to use the latest release of dependencies.
-      'true': Use the latest release of each dependency,
+      'true': Use the latest pre-dating release of each dependency,
       'false': Use matching branch where one exists, else master.
       '' (unset): Use "true" for building a release tag, and "false" otherwise.
-      When building a release tag, dependency releases made after it are
-      ignored, so an old release is rebuilt with the versions it was made with.
     required: false
     default: ''
 
@@ -113,12 +111,13 @@ runs:
             USE_RELEASE_DEPS=true
         fi
         if [ "$USE_RELEASE_DEPS" = true ]; then
-            date=$(date +%s)
             if [[ "$GITHUB_REF" == refs/tags/release/* ]]; then
                 # The checkout may have replaced the annotated tag with a
                 # lightweight one, which doesn't have the tag's date.
                 git fetch --force --depth=1 origin "$GITHUB_REF:$GITHUB_REF"
                 date=$(git for-each-ref --format='%(creatordate:unix)' "$GITHUB_REF")
+            else
+                date=$(git log -1 --format=%ct HEAD)
             fi
             echo "Using releases made by $(date -u -d "@$date")"
 
