@@ -1,0 +1,126 @@
+# Reusable workflow to make a project's source release.
+#
+# For a release tag (release/<version>), this generates the source tarball with
+# `make dist`, and publishes it with its SHA-256 checksum as a GitHub Release.
+# A release that's already published is never changed.
+#
+# Usage (for source archive publish on release tag push):
+#
+#   name: "Source Release"
+#   on:
+#     push:
+#       tags: ["release/*"]
+#   jobs:
+#     source-release:
+#       permissions:
+#         contents: write
+#       uses: netsurf-browser/ci-tools/.github/workflows/source-release.yaml@master
+#       with:
+#         tag: ${{ github.ref_name }}
+#         # submodules: true
+#
+# Usage (for source archive publish depending on successful build):
+#
+#   jobs:
+#     build:
+#       ...
+#     source-release:
+#       needs: build
+#       if: startsWith(github.ref, 'refs/tags/release/')
+#       permissions:
+#         contents: write
+#       uses: netsurf-browser/ci-tools/.github/workflows/source-release.yaml@master
+#       with:
+#         tag: ${{ github.ref_name }}
+#
+# To make releases for existing tags manually, call this from a workflow with a
+# `workflow_dispatch` trigger.
+
+name: "Source Release"
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The release tag, e.g. release/1.2.3.
+        type: string
+        required: true
+      publish:
+        description: Publish a GitHub Release.
+        type: boolean
+        default: true
+      submodules:
+        description: Include the project's submodules (for netsurf-all).
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  source-release:
+    name: Source release
+    runs-on: ubuntu-24.04
+
+    env:
+      TAG: ${{ inputs.tag }}
+      PROJECT: ${{ github.event.repository.name }}
+
+    steps:
+    - name: Check tag name
+      run: |
+          if ! [[ "$TAG" =~ ^release/[0-9]+(\.[0-9]+)+(-[0-9]+)?$ ]]; then
+              echo "::error::Not a release tag: '$TAG'"
+              exit 1
+          fi
+          echo "VERSION=${TAG#release/}" >> "$GITHUB_ENV"
+          echo "TARBALL=${PROJECT}-${TAG#release/}.tar.gz" >> "$GITHUB_ENV"
+
+    - name: Checkout release
+      uses: actions/checkout@v6
+      with:
+        ref: refs/tags/${{ inputs.tag }}
+        path: source
+        submodules: ${{ inputs.submodules }}
+
+    - name: Checkout buildsystem
+      uses: actions/checkout@v6
+      with:
+        repository: netsurf-browser/buildsystem
+        path: buildsystem
+
+    - name: Install git-archive-all
+      if: inputs.submodules
+      run: pipx install git-archive-all==1.24.0
+
+    - name: Make tarball
+      run: |
+          # `make dist` finds the version from the annotated tag, which the
+          # checkout may have replaced with a lightweight one.
+          git -C source fetch --force --depth=1 origin \
+              "refs/tags/$TAG:refs/tags/$TAG"
+          make -C source dist NSSHARED="$GITHUB_WORKSPACE/buildsystem"
+
+          mkdir dist
+          mv "source/$TARBALL" dist/
+          cd dist
+          sha256sum "$TARBALL" | tee "$TARBALL.sha256"
+
+    - name: Upload artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: source-release
+        path: dist/
+        compression-level: 0 # Avoid pointless recompression
+
+    - name: Publish release
+      if: inputs.publish
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+          # This fails if there's already a release for the tag.
+          gh release create "$TAG" --verify-tag \
+              --title "$PROJECT $VERSION" \
+              --notes "Source release of $PROJECT $VERSION." \
+              "dist/$TARBALL" "dist/$TARBALL.sha256"
